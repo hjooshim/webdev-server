@@ -60,6 +60,9 @@ test("lab endpoints compute, edit objects, and share todo changes across request
   assert.equal((await request(server, "/lab5/calculator?operation=divide&a=9&b=0")).status, 400);
 
   await request(server, "/lab5/assignment/title/API%20Lab");
+  const title = await request(server, "/lab5/assignment/title");
+  assert.match(title.header, /Content-Type: application\/json/i);
+  assert.equal(title.read(), "API Lab");
   await request(server, "/lab5/assignment/score/95");
   await request(server, "/lab5/assignment/completed/true");
   assert.deepEqual((await request(server, "/lab5/assignment")).read(), {
@@ -67,7 +70,9 @@ test("lab endpoints compute, edit objects, and share todo changes across request
   });
   await request(server, "/lab5/module/name/Express");
   await request(server, "/lab5/module/description/Routes");
-  assert.equal((await request(server, "/lab5/module/name")).read(), "Express");
+  const moduleName = await request(server, "/lab5/module/name");
+  assert.match(moduleName.header, /Content-Type: application\/json/i);
+  assert.equal(moduleName.read(), "Express");
 
   const response = await request(server, "/lab5/todos", "POST", { title: "My todo", completed: true });
   assert.equal(response.status, 201);
@@ -121,6 +126,9 @@ test("sessions, CRUD, and enrollment are isolated and survive separate requests"
   assert.equal(created.status, 201);
   const cid = (created.read() as { _id: string })._id;
   const coursePath = `/api/courses/${cid}`;
+  assert.equal((await request(server, coursePath, "DELETE")).status, 401);
+  assert.equal((await request(server, `${coursePath}/modules`, "POST", { name: "Guest module" })).status, 401);
+  assert.equal((await request(server, `${coursePath}/assignments`, "POST", { title: "Guest assignment" })).status, 401);
   const myCourses = "/api/users/current/courses";
   assert.equal(((await request(server, myCourses, "GET", undefined, firstCookie)).read() as object[]).length, 1);
   assert.equal(((await request(server, myCourses, "GET", undefined, secondCookie)).read() as object[]).length, 0);
@@ -131,16 +139,16 @@ test("sessions, CRUD, and enrollment are isolated and survive separate requests"
   await request(server, enrollPath, "DELETE", undefined, secondCookie);
   assert.equal(((await request(server, myCourses, "GET", undefined, secondCookie)).read() as object[]).length, 0);
 
-  const module = (await request(server, `${coursePath}/modules`, "POST", { name: "Week 1" })).read() as { _id: string };
-  await request(server, `/api/modules/${module._id}`, "PUT", { name: "Week 2" });
+  const module = (await request(server, `${coursePath}/modules`, "POST", { name: "Week 1" }, firstCookie)).read() as { _id: string };
+  await request(server, `/api/modules/${module._id}`, "PUT", { name: "Week 2" }, firstCookie);
   assert.equal((await listModules(cid) as unknown as { name: string }[])[0].name, "Week 2");
-  const assignment = (await request(server, `${coursePath}/assignments`, "POST", { title: "Homework" })).read() as { _id: string };
-  await request(server, `/api/assignments/${assignment._id}`, "PUT", { title: "Updated homework" });
+  const assignment = (await request(server, `${coursePath}/assignments`, "POST", { title: "Homework" }, firstCookie)).read() as { _id: string };
+  await request(server, `/api/assignments/${assignment._id}`, "PUT", { title: "Updated homework" }, firstCookie);
   const assignments = (await request(server, `${coursePath}/assignments`)).read() as { title: string }[];
   assert.equal(assignments[0].title, "Updated homework");
-  await request(server, coursePath, "DELETE");
-  assert.equal((await request(server, `/api/modules/${module._id}`, "DELETE")).status, 404);
-  assert.equal((await request(server, `/api/assignments/${assignment._id}`, "DELETE")).status, 404);
+  await request(server, coursePath, "DELETE", undefined, firstCookie);
+  assert.equal((await request(server, `/api/modules/${module._id}`, "DELETE", undefined, firstCookie)).status, 404);
+  assert.equal((await request(server, `/api/assignments/${assignment._id}`, "DELETE", undefined, firstCookie)).status, 404);
   assert.deepEqual((await request(server, myCourses, "GET", undefined, firstCookie)).read(), []);
 
   await request(server, "/api/users/signout", "POST", undefined, firstCookie);

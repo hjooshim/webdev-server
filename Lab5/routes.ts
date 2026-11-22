@@ -54,7 +54,7 @@ export default function labRoutes() {
   );
 
   router.get("/assignment", (_req, res) => res.json(assignment));
-  router.get("/assignment/title", (_req, res) => res.send(assignment.title));
+  router.get("/assignment/title", (_req, res) => res.json(assignment.title));
   router.get("/assignment/title/:title", ({ params }, res) => {
     assignment.title = params.title;
     res.json(assignment);
@@ -78,7 +78,7 @@ export default function labRoutes() {
   });
 
   router.get("/module", (_req, res) => res.json(module));
-  router.get("/module/name", (_req, res) => res.send(module.name));
+  router.get("/module/name", (_req, res) => res.json(module.name));
   router.get("/module/name/:name", ({ params }, res) => {
     module.name = params.name;
     res.json(module);

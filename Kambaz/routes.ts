@@ -151,6 +151,11 @@ export default function kambazRoutes() {
     res.json(publicUser(user));
   });
 
+  router.use(["/courses", "/modules", "/assignments"], (req, _res, next) => {
+    if (["POST", "PUT", "DELETE"].includes(req.method)) requireUser(req);
+    next();
+  });
+
   router.get("/courses", (_req, res) => res.json(db.courses));
   router.get("/users/:userId/courses", (req, res) => {
     const userId = req.params.userId === "current"
@@ -166,7 +171,7 @@ export default function kambazRoutes() {
     res.json(db.enrollments.filter((row) => row.user === userId));
   });
   router.post(["/courses", "/users/current/courses"], (req, res) => {
-    if (req.path === "/users/current/courses") requireUser(req);
+    const user = requireUser(req);
     const course = {
       ...courseDefaults,
       ...updateFields(courseDefaults, req.body),
@@ -174,7 +179,7 @@ export default function kambazRoutes() {
       _id: randomUUID(),
     };
     db.courses.push(course);
-    if (req.session.userId) addEnrollment(req.session.userId, course._id);
+    addEnrollment(user._id, course._id);
     res.status(201).json(course);
   });
   router.get("/courses/:courseId", ({ params }, res) =>
@@ -272,11 +277,17 @@ export default function kambazRoutes() {
     res.sendStatus(204);
   });
 
-  router.get("/courses/:courseId/users", ({ params }, res) => {
+  router.get("/courses/:courseId/users", (req, res) => {
     const ids = new Set(
-      db.enrollments.filter((row) => row.course === params.courseId).map((row) => row.user),
+      db.enrollments.filter((row) => row.course === req.params.courseId).map((row) => row.user),
     );
-    res.json(db.users.filter((row) => ids.has(row._id)).map(publicUser));
+    const people = db.users.filter((row) => ids.has(row._id));
+    const actor = db.users.find((row) => row._id === req.session.userId);
+    const canManage = actor && ids.has(actor._id) && ["FACULTY", "ADMIN"].includes(actor.role);
+    res.json(canManage ? people.map(publicUser) : people.map(
+      ({ _id, firstName, lastName, loginId, section, role, lastActivity, totalActivity }) =>
+        ({ _id, firstName, lastName, loginId, section, role, lastActivity, totalActivity }),
+    ));
   });
   router.post("/courses/:courseId/users", (req, res) => {
     requireFaculty(req);
