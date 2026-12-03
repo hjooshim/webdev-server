@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { seedDatabase } from "./Kambaz/seed";
+import { seedPazzaDemo } from "./Pazza/demo";
 
 export async function connectDatabase() {
   const configuredUri = process.env.DATABASE_CONNECTION_STRING?.trim();
@@ -11,4 +12,5 @@ export async function connectDatabase() {
     serverSelectionTimeoutMS: 10_000,
   });
   await seedDatabase();
+  await seedPazzaDemo();
 }

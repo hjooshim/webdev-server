@@ -4,6 +4,7 @@ import { Duplex } from "node:stream";
 import test, { after, before } from "node:test";
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
+import { UserModel } from "./Kambaz/models";
 import { seedDatabase } from "./Kambaz/seed";
 import { createApp } from "./app";
 
@@ -257,4 +258,67 @@ test("signed-out clients can manage demo records without modifying protected dat
     assert.ok(Object.entries(change).every(([key, value]) => (update.read() as Record<string, unknown>)[key] === value));
     assert.equal((await request(server, path, "DELETE")).status, 204);
   }
+});
+
+test("Pazza enforces course, audience and role while keeping reads and replies", async () => {
+  const server = createTestServer();
+  const signup = async (username: string) => {
+    const response = await request(server, "/api/users/register", "POST", { username, password: "example-password" });
+    return { id: (response.read() as { _id: string })._id, cookie: sessionCookie(response.header) };
+  };
+  const [owner, peer, faculty] = await Promise.all([signup("pazza-owner"), signup("pazza-peer"), signup("pazza-faculty")]);
+  await UserModel.updateOne({ _id: faculty.id }, { $set: { role: "FACULTY" } });
+  const makeCourse = async (name: string) => {
+    const response = await request(server, "/api/users/current/courses", "POST", { name }, owner.cookie);
+    return (response.read() as { _id: string })._id;
+  };
+  const course = await makeCourse("Pazza board");
+  const otherCourse = await makeCourse("Separate Pazza board");
+  for (const { cookie } of [peer, faculty]) {
+    await request(server, `/api/users/current/courses/${course}`, "POST", undefined, cookie);
+  }
+  const path = `/api/courses/${course}/pazza`;
+  const call = (cookie: string, suffix = "", method = "GET", body?: object) => request(server, path + suffix, method, body, cookie);
+  assert.equal((await request(server, path)).status, 401);
+  assert.equal((await request(server, `/api/courses/${otherCourse}/pazza`, "GET", undefined, peer.cookie)).status, 403);
+  const board = (await call(owner.cookie)).read() as { folders: { id: string }[] };
+  const folderIds = [board.folders[0].id];
+  assert.equal((await call(peer.cookie, "/folders", "POST", { name: "Project review" })).status, 403);
+  const folder = await call(faculty.cookie, "/folders", "POST", { name: "Project review" });
+  assert.equal(folder.status, 201);
+  const folderId = (folder.read() as { id: string }).id;
+  assert.equal((await call(faculty.cookie, `/folders/${folderId}`, "PATCH", { name: "Studio" })).status, 200);
+
+  const question = { type: "question", summary: "Private question", details: "<p><strong>Question</strong></p>", folderIds, audience: "private", recipients: [], instructors: true };
+  assert.equal((await call(owner.cookie, "/posts", "POST", { ...question, folderIds: [] })).status, 400);
+  const created = await call(owner.cookie, "/posts", "POST", question);
+  assert.equal(created.status, 201);
+  const { id } = created.read() as { id: string };
+  const post = `/posts/${id}`;
+  assert.equal((await call(peer.cookie, post)).status, 404);
+  assert.equal((await request(server, `/api/courses/${course}`, "DELETE", undefined, peer.cookie)).status, 403);
+  assert.deepEqual(((await call(peer.cookie)).read() as { posts: object[] }).posts, []);
+  assert.equal((await request(server, `/api/courses/${otherCourse}/pazza${post}`, "GET", undefined, owner.cookie)).status, 404);
+  for (let n = 0; n < 2; n++) {
+    const opened = await call(faculty.cookie, `${post}/read`, "POST");
+    assert.equal(opened.status, 200);
+    assert.equal((opened.read() as { views: number }).views, 1);
+  }
+  const details = "<p><em>Answer</em></p>";
+  for (const { cookie } of [owner, faculty]) {
+    assert.equal((await call(cookie, `${post}/answers`, "POST", { details })).status, 201);
+  }
+  const discussion = await call(owner.cookie, `${post}/comments`, "POST", { text: "Can you clarify?" });
+  assert.equal(discussion.status, 201);
+  const commentId = (discussion.read() as { comments: { id: string }[] }).comments[0].id;
+  assert.equal((await call(faculty.cookie, `${post}/comments`, "POST", { text: "Try the second example.", parentId: commentId })).status, 201);
+  assert.equal((await call(faculty.cookie, `${post}/comments/${commentId}`, "PATCH", { resolved: true })).status, 200);
+  const saved = (await call(owner.cookie, post)).read() as { answers: object[]; comments: { resolved?: boolean; parentId?: string }[] };
+  assert.equal(saved.answers.length, 2);
+  assert.equal(saved.comments[0].resolved, true);
+  assert.equal(saved.comments[1].parentId, commentId);
+  assert.equal((await call(faculty.cookie, "/folders", "DELETE", { ids: [folderId] })).status, 204);
+  assert.equal((await call(faculty.cookie, "/folders", "DELETE", {
+    ids: board.folders.map(({ id }) => id),
+  })).status, 400);
 });

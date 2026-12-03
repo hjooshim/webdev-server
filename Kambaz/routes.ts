@@ -12,11 +12,9 @@ import {
 import { assignments, courses, enrollments, modules, users } from "./dao";
 import { Error as MongooseError, mongo } from "mongoose";
 
-class ApiError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
+import { ApiError } from "./apiError";
+import pazzaRoutes, { hasPazzaData, removePazzaForCourse } from "../Pazza/routes";
+import { isPazzaDemoCourse } from "../Pazza/demo";
 
 function requireFound<T>(value: T | null | undefined, label: string): T {
   if (value == null) throw new ApiError(404, `${label} not found.`);
@@ -164,6 +162,7 @@ async function createCourse(req: Request, res: Response, requireSession: boolean
 
 export default function kambazRoutes() {
   const router = Router();
+  router.use("/courses/:courseId/pazza", pazzaRoutes(requireUser));
 
   router.post("/users/signup", (req, res) => registerUser(req, res, true));
   router.post("/users/register", (req, res) => registerUser(req, res, false));
@@ -286,6 +285,14 @@ export default function kambazRoutes() {
 
   router.delete("/courses/:courseId", async (req, res) => {
     const { courseId } = req.params;
+    if (isPazzaDemoCourse(courseId)) throw new ApiError(403, "The demo courses are maintained by Pazza.");
+    if (await hasPazzaData(courseId)) {
+      const actor = await requireUser(req);
+      const roster = await enrollments.findForCourse(courseId);
+      if (!isFaculty(actor.role) || !roster.some(({ user }) => user === actor._id)) {
+        throw new ApiError(403, "Only an instructor in this course can delete its Pazza discussions.");
+      }
+    }
     const guest = await isGuestEditor(req);
     const { deletedCount } = await courses.remove(courseId, guest);
     if (guest && !deletedCount) throw new ApiError(401, "Sign in to continue.");
@@ -293,6 +300,7 @@ export default function kambazRoutes() {
       enrollments.removeForCourse(courseId),
       modules.removeForCourse(courseId),
       assignments.removeForCourse(courseId),
+      removePazzaForCourse(courseId),
     ]);
     if (!deletedCount) throw new ApiError(404, "Course not found.");
     res.sendStatus(204);

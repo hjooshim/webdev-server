@@ -36,3 +36,36 @@ use the course book's demo passwords.
 Set `NEXT_PUBLIC_HTTP_SERVER` to the Render origin on the Vercel `ch6`
 preview and redeploy. Check `/lab6/status` on the new Render service for
 a live MongoDB connection.
+
+## Pazza final project
+
+Check out `codex/pazza` in this repository and the
+[Next.js client](https://github.com/hjooshim/webdev-client/tree/codex/pazza).
+Run the local setup above with a separate MongoDB database such as `pazza_demo`.
+Set `PAZZA_DEMO=true` to load the demo accounts and courses listed in the
+[client README](https://github.com/hjooshim/webdev-client/tree/codex/pazza#try-pazza).
+The seed runs once per database. Use a dedicated demo database when enabling it.
+
+The API is under `/api/courses/:courseId/pazza`. The board returns the current
+user's visible summaries and counts. Opening a post records one view per user.
+Posts hold answers and follow-ups together, and the API checks enrollment and
+audience before reading or modifying a post. The instructor-only folder routes
+use stable folder IDs, so a rename does not break post associations.
+
+### Deploy Pazza
+
+Create a Node web service for `codex/pazza` with `npm ci` as the build command
+and `npm start` as the start command. Set the following on the API service.
+
+| Variable | Value |
+| --- | --- |
+| `SERVER_ENV` | `production` |
+| `CLIENT_URL` | Public Next.js origin |
+| `SERVER_URL` | Public Express origin |
+| `SESSION_SECRET` | Random secret for this service |
+| `DATABASE_CONNECTION_STRING` | Atlas URI for a dedicated Pazza database |
+| `PAZZA_DEMO` | `true` for the demo deployment |
+
+Set `NEXT_PUBLIC_HTTP_SERVER` on the Next.js deployment to the Express HTTPS
+origin before building. Verify the API at `/lab6/status` and sign in at the
+deployed client. Render assigns `PORT` automatically.
