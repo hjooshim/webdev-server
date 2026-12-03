@@ -1,5 +1,4 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { assignments, courses, enrollments, modules, users } from "../database";
 
 export const assignmentDefaults = {
   title: "",
@@ -42,32 +41,18 @@ export const userDefaults = {
 };
 
 export type User = typeof userDefaults & { _id: string; passwordHash: string };
-export type Enrollment = (typeof enrollments)[number];
 
 export function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
   return `${salt}:${scryptSync(password, salt, 32).toString("hex")}`;
 }
 
-export function passwordMatches(password: string, passwordHash: string) {
-  const [salt, hash] = passwordHash.split(":");
+export function passwordMatches(password: string, passwordHash?: string) {
+  const [salt, hash] = passwordHash?.split(":") ?? [];
+  if (!salt || !hash || !/^[a-f0-9]{64}$/.test(hash)) return false;
   return timingSafeEqual(Buffer.from(hash, "hex"), scryptSync(password, salt, 32));
 }
 
 export function publicUser({ passwordHash: _passwordHash, ...user }: User) {
   return user;
-}
-
-export function createDatabase() {
-  return {
-    courses: structuredClone(courses),
-    modules: structuredClone(modules),
-    assignments: assignments.map((row) => ({ ...assignmentDefaults, ...row })),
-    enrollments: structuredClone(enrollments),
-    users: users.map(({ password, ...row }) => ({
-      ...userDefaults,
-      ...row,
-      passwordHash: hashPassword(password),
-    })),
-  };
 }

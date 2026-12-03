@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { Duplex } from "node:stream";
-import test from "node:test";
+import test, { after, before } from "node:test";
+import mongoose from "mongoose";
+import { randomUUID } from "node:crypto";
+import { seedDatabase } from "./Kambaz/seed";
 import { createApp } from "./app";
 
 function request(server: Server, path: string, method = "GET", body?: object, cookie?: string) {
@@ -40,6 +43,27 @@ function request(server: Server, path: string, method = "GET", body?: object, co
     socket.push(rawRequest);
   });
 }
+
+let testDatabaseConnected = false;
+
+before(async () => {
+  const uri = process.env.TEST_DATABASE_CONNECTION_STRING ?? "mongodb://127.0.0.1:27017";
+  await mongoose.connect(uri, {
+    dbName: `kambaz_test_${randomUUID()}`,
+    serverSelectionTimeoutMS: 3000,
+  });
+  testDatabaseConnected = true;
+  await seedDatabase();
+});
+
+after(async () => {
+  if (!testDatabaseConnected) return;
+  try {
+    await mongoose.connection.dropDatabase();
+  } finally {
+    await mongoose.disconnect();
+  }
+});
 
 const createTestServer = () => createServer(createApp());
 
@@ -132,6 +156,13 @@ test("sessions, CRUD, and enrollment are isolated and survive separate requests"
   const myCourses = "/api/users/current/courses";
   assert.equal(((await request(server, myCourses, "GET", undefined, firstCookie)).read() as object[]).length, 1);
   assert.equal(((await request(server, myCourses, "GET", undefined, secondCookie)).read() as object[]).length, 0);
+  const restartedServer = createTestServer();
+  assert.equal((await request(restartedServer, coursePath)).status, 200);
+  const restartedSignin = await request(restartedServer, "/api/users/signin", "POST", {
+    username: "student-one", password: "example-password",
+  });
+  assert.equal((restartedSignin.read() as { _id: string })._id, firstProfile._id);
+
   const enrollPath = `/api/users/current/courses/${cid}`;
   await request(server, enrollPath, "POST", undefined, secondCookie);
   await request(server, enrollPath, "POST", undefined, secondCookie);
@@ -154,4 +185,31 @@ test("sessions, CRUD, and enrollment are isolated and survive separate requests"
   await request(server, "/api/users/signout", "POST", undefined, firstCookie);
   assert.equal((await request(server, profilePath, "GET", undefined, firstCookie)).status, 401);
   assert.equal((await request(server, profilePath, "GET", undefined, secondCookie)).status, 200);
+});
+
+test("Mongo todos and user filters reflect stored documents", async () => {
+  const server = createTestServer();
+  const status = await request(server, "/lab6/status");
+  assert.equal((status.read() as { mongo: boolean }).mongo, true);
+
+  const created = await request(server, "/lab6/todos", "POST", { title: "Verify MongoDB" });
+  assert.equal(created.status, 201);
+  const { _id } = created.read() as { _id: string };
+  const todoPath = `/lab6/todos/${_id}`;
+  const restartedServer = createTestServer();
+  assert.equal((await request(restartedServer, todoPath)).status, 200);
+  await request(restartedServer, todoPath, "PUT", { completed: true });
+  const completed = await request(server, "/lab6/todos?completed=true");
+  assert.ok((completed.read() as { _id: string }[]).some((row) => row._id === _id));
+  assert.equal((await request(server, todoPath, "DELETE")).status, 204);
+  assert.equal((await request(restartedServer, todoPath)).status, 404);
+
+  const filtered = await request(server, "/api/users?role=ADMIN&name=ick");
+  const users = filtered.read() as { _id: string; role: string; passwordHash?: string }[];
+  assert.equal(users.length, 1);
+  assert.equal(users[0].role, "ADMIN");
+  assert.equal(users[0].passwordHash, undefined);
+  const detail = await request(server, `/api/users/${users[0]._id}`);
+  assert.equal((detail.read() as { _id: string })._id, users[0]._id);
+  assert.deepEqual((await request(server, "/api/users?name=%2E%2A")).read(), []);
 });

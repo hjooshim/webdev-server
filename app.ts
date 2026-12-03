@@ -3,6 +3,7 @@ import cors from "cors";
 import session from "express-session";
 import { randomBytes } from "node:crypto";
 import labRoutes from "./Lab5/routes";
+import lab6Routes from "./Lab6/routes";
 import kambazRoutes from "./Kambaz/routes";
 
 declare module "express-session" {
@@ -24,6 +25,10 @@ export function createApp() {
   app.get("/", (_req, res) => res.send("Welcome to Full Stack Development!"));
   app.get("/hello", (_req, res) => res.send("Life is good!"));
   app.use("/lab5", cors(), labRoutes());
+  app.use("/lab6", cors(), (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  }, lab6Routes());
   app.use(
     "/api",
     cors({ origin: clientOrigin, credentials: true }),

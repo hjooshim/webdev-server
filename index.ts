@@ -1,8 +1,12 @@
+import "dotenv/config";
 import { createServer } from "node:http";
 import { createApp } from "./app";
+import { connectDatabase } from "./mongo";
 
 const port = Number(process.env.PORT ?? 4000);
-const server = createServer(createApp());
+const app = createApp();
+await connectDatabase();
+const server = createServer(app);
 server.on("error", (error) => {
   console.error(error);
   process.exitCode = 1;
