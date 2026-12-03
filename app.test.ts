@@ -116,7 +116,7 @@ test("lab endpoints compute, edit objects, and share todo changes across request
 
 test("sessions, CRUD, and enrollment are isolated and survive separate requests", async () => {
   const server = createTestServer();
-  const signup = (username: string) => request(server, "/api/users/signup", "POST", { username, password: "example-password" });
+  const signup = (username: string) => request(server, "/api/users/register", "POST", { username, password: "example-password" });
   const first = await signup("student-one");
   assert.equal(first.status, 201);
   const firstCookie = sessionCookie(first.header);
@@ -151,8 +151,7 @@ test("sessions, CRUD, and enrollment are isolated and survive separate requests"
   const cid = (created.read() as { _id: string })._id;
   const coursePath = `/api/courses/${cid}`;
   assert.equal((await request(server, coursePath, "DELETE")).status, 401);
-  assert.equal((await request(server, `${coursePath}/modules`, "POST", { name: "Guest module" })).status, 401);
-  assert.equal((await request(server, `${coursePath}/assignments`, "POST", { title: "Guest assignment" })).status, 401);
+  assert.equal((await request(server, `/api/users/${firstProfile._id}`, "DELETE")).status, 401);
   const myCourses = "/api/users/current/courses";
   assert.equal(((await request(server, myCourses, "GET", undefined, firstCookie)).read() as object[]).length, 1);
   assert.equal(((await request(server, myCourses, "GET", undefined, secondCookie)).read() as object[]).length, 0);
@@ -212,4 +211,50 @@ test("Mongo todos and user filters reflect stored documents", async () => {
   const detail = await request(server, `/api/users/${users[0]._id}`);
   assert.equal((detail.read() as { _id: string })._id, users[0]._id);
   assert.deepEqual((await request(server, "/api/users?name=%2E%2A")).read(), []);
+});
+
+test("signed-out clients can manage demo records without modifying protected data", async () => {
+  const server = createTestServer();
+  const seeded = (await request(server, "/api/courses")).read() as { _id: string }[];
+  const seedCourse = `/api/courses/${seeded[0]._id}`;
+  assert.equal((await request(server, seedCourse, "DELETE")).status, 401);
+  const seedModules = (await request(server, `${seedCourse}/modules`)).read() as { _id: string }[];
+  assert.equal((await request(server, `/api/modules/${seedModules[0]._id}`, "DELETE")).status, 401);
+
+  const make = async (path: string, body: object) => {
+    const result = await request(server, path, "POST", body);
+    assert.equal(result.status, 201);
+    return (result.read() as { _id: string })._id;
+  };
+  const course = await make("/api/courses/", { name: "Guest course" });
+  const module = await make(`${seedCourse}/modules`, { name: "Guest module" });
+  const assignment = await make(`${seedCourse}/assignments`, { title: "Guest assignment" });
+  const user = await make("/api/users/signup/", { username: "guest-demo", password: "demo-password" });
+  const userPath = `/api/users/${user}`;
+  const signinResult = await request(server, "/api/users/signin", "POST", {
+    username: "guest-demo", password: "demo-password",
+  });
+  assert.equal(signinResult.status, 200);
+  assert.equal((await request(server, seedCourse, "DELETE", undefined, sessionCookie(signinResult.header))).status, 401);
+  assert.equal((await request(server, userPath, "PUT", { firstName: "Guest", role: "ADMIN" })).status, 200);
+  assert.equal(((await request(server, userPath)).read() as { role: string }).role, "STUDENT");
+
+  const enrollmentPath = `${userPath}/courses/${seeded[0]._id}`;
+  assert.equal((await request(server, enrollmentPath, "POST")).status, 200);
+  const roster = () => request(server, `${seedCourse}/users`);
+  assert.ok(((await roster()).read() as { _id: string }[]).some((row) => row._id === user));
+  assert.equal((await request(server, enrollmentPath, "DELETE")).status, 204);
+  assert.ok(!((await roster()).read() as { _id: string }[]).some((row) => row._id === user));
+
+  for (const [path, change] of [
+    [`/api/courses/${course}`, { name: "Updated course" }],
+    [`/api/modules/${module}`, { name: "Updated module" }],
+    [`/api/assignments/${assignment}`, { title: "Updated assignment" }],
+    [userPath, { lastName: "Example" }],
+  ] as const) {
+    const update = await request(server, path, "PUT", change);
+    assert.equal(update.status, 200);
+    assert.ok(Object.entries(change).every(([key, value]) => (update.read() as Record<string, unknown>)[key] === value));
+    assert.equal((await request(server, path, "DELETE")).status, 204);
+  }
 });

@@ -2,12 +2,22 @@ import { model, Schema } from "mongoose";
 import { assignmentDefaults, courseDefaults, userDefaults } from "./database";
 
 const id = { type: String, required: true } as const;
-const options = { versionKey: false } as const;
+const options = {
+  versionKey: false,
+  toJSON: {
+    transform(_doc: unknown, result: Record<string, unknown>) {
+      delete result.guestEditable;
+      return result;
+    },
+  },
+} as const;
+const guestEditable = { type: Boolean, default: false, select: false } as const;
 const userRoles: string[] = ["STUDENT", "TA", "FACULTY", "ADMIN", "USER"];
 
 
 const userSchema = new Schema({
   _id: id,
+  guestEditable,
   username: { type: String, required: true, unique: true },
   passwordHash: { type: String, required: true, select: false },
   firstName: { type: String, default: userDefaults.firstName },
@@ -23,6 +33,7 @@ const userSchema = new Schema({
 
 const courseSchema = new Schema({
   _id: id,
+  guestEditable,
   name: { type: String, required: true },
   number: { type: String, default: courseDefaults.number },
   description: { type: String, default: courseDefaults.description },
@@ -45,6 +56,7 @@ const courseReference = { type: String, required: true, ref: "Course", index: tr
 
 const moduleSchema = new Schema({
   _id: id,
+  guestEditable,
   course: courseReference,
   name: { type: String, required: true },
   description: { type: String, default: "" },
@@ -53,6 +65,7 @@ const moduleSchema = new Schema({
 
 const assignmentSchema = new Schema({
   _id: id,
+  guestEditable,
   course: courseReference,
   title: { type: String, required: true },
   description: { type: String, default: assignmentDefaults.description },

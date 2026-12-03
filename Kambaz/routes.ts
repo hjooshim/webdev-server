@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Router, type ErrorRequestHandler, type Request } from "express";
+import { Router, type ErrorRequestHandler, type Request, type Response } from "express";
 import {
   assignmentDefaults,
   courseDefaults,
@@ -93,15 +93,21 @@ function newUser(body: Record<string, unknown> | undefined, actorRole?: string):
 }
 
 async function enrollmentTarget(req: Request) {
-  const actor = await requireUser(req);
+  const actor = await currentUser(req);
   const requestedUser = String(req.params.userId);
-  const course = requireFound(await courses.findById(String(req.params.courseId)), "Course");
-  if (requestedUser !== "current" && requestedUser !== actor._id) {
+  const courseId = String(req.params.courseId);
+  requireFound(await courses.findById(courseId), "Course");
+  if (requestedUser === "current") {
+    if (!actor) throw new ApiError(401, "Sign in to continue.");
+    return { user: actor._id, course: courseId };
+  }
+  if (!actor) {
+    if (!(await users.isGuest(requestedUser))) throw new ApiError(401, "Sign in to continue.");
+  } else if (requestedUser !== actor._id) {
     requireFaculty(actor.role);
     requireFound(await users.findById(requestedUser), "User");
-    return { user: requestedUser, course: course._id };
   }
-  return { user: actor._id, course: course._id };
+  return { user: requestedUser, course: courseId };
 }
 
 async function keepCourseChild<T extends { _id: string }>(
@@ -122,19 +128,45 @@ async function addEnrollment(user: string, course: string) {
   throw new ApiError(404, person ? "Course not found." : "User not found.");
 }
 
+async function isGuestEditor(req: Request) {
+  const user = await currentUser(req);
+  return !user || Boolean(await users.isGuest(user._id));
+}
+
+async function registerUser(req: Request, res: Response, guest: boolean) {
+  const user = await users.create(newUser(req.body), guest);
+  try {
+    await startSession(req, user);
+  } catch (error) {
+    await users.remove(user._id);
+    throw error;
+  }
+  res.status(201).json(publicUser(user.toObject()));
+}
+
+async function createCourse(req: Request, res: Response, requireSession: boolean) {
+  const user = requireSession ? await requireUser(req) : await currentUser(req);
+  const guest = !user || Boolean(await users.isGuest(user._id));
+  const course = await courses.create({
+    ...updateFields(courseDefaults, req.body),
+    name: requireText(req.body?.name, "Course name"),
+  }, guest);
+  if (user) {
+    try {
+      await addEnrollment(user._id, course._id);
+    } catch (error) {
+      await courses.remove(course._id);
+      throw error;
+    }
+  }
+  res.status(201).json(course);
+}
+
 export default function kambazRoutes() {
   const router = Router();
 
-  router.post("/users/signup", async (req, res) => {
-    const user = await users.create(newUser(req.body));
-    try {
-      await startSession(req, user);
-    } catch (error) {
-      await users.remove(user._id);
-      throw error;
-    }
-    res.status(201).json(publicUser(user.toObject()));
-  });
+  router.post("/users/signup", (req, res) => registerUser(req, res, true));
+  router.post("/users/register", (req, res) => registerUser(req, res, false));
 
   router.post("/users/signin", async (req, res) => {
     const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
@@ -173,14 +205,22 @@ export default function kambazRoutes() {
   });
 
   router.post("/users", async (req, res) => {
-    const actor = await requireUser(req);
-    if (actor.role !== "ADMIN") throw new ApiError(403, "Administrator access is required.");
-    const user = await users.create(newUser(req.body, actor.role));
+    const actor = await currentUser(req);
+    if (actor && actor.role !== "ADMIN") throw new ApiError(403, "Administrator access is required.");
+    const user = await users.create(newUser(req.body, actor?.role), !actor);
     res.status(201).json(publicUser(user.toObject()));
   });
 
   router.put("/users/:userId", async (req, res) => {
-    const actor = await requireUser(req);
+    const actor = await currentUser(req);
+    if (!actor) {
+      const { userId } = req.params;
+      const changes = updateFields({ firstName: "", lastName: "", section: "" }, req.body);
+      const user = await users.update(userId, changes, true);
+      if (!user) throw new ApiError(401, "Sign in to continue.");
+      res.json(user);
+      return;
+    }
     const self = actor._id === req.params.userId;
     if (!self) requireFaculty(actor.role);
     const changes: Partial<Omit<User, "_id">> = updateFields(userDefaults, req.body);
@@ -199,20 +239,17 @@ export default function kambazRoutes() {
   });
 
   router.delete("/users/:userId", async (req, res) => {
-    const actor = await requireUser(req);
+    const actor = await currentUser(req);
     const { userId } = req.params;
-    if (actor._id !== userId && actor.role !== "ADMIN") {
+    if (actor && actor._id !== userId && actor.role !== "ADMIN") {
       throw new ApiError(403, "Administrator access is required.");
     }
-    const { deletedCount } = await users.remove(userId);
+    if (!actor && !(await users.isGuest(userId))) throw new ApiError(401, "Sign in to continue.");
+    const { deletedCount } = await users.remove(userId, !actor);
+    if (!actor && !deletedCount) throw new ApiError(401, "Sign in to continue.");
     await enrollments.removeForUser(userId);
     if (!deletedCount) throw new ApiError(404, "User not found.");
     res.sendStatus(204);
-  });
-
-  router.use(["/courses", "/modules", "/assignments"], async (req, _res, next) => {
-    if (["POST", "PUT", "DELETE"].includes(req.method)) await requireUser(req);
-    next();
   });
 
   router.get("/courses", async (_req, res) => res.json(await courses.findAll()));
@@ -230,34 +267,28 @@ export default function kambazRoutes() {
     res.json(await enrollments.findForUser(userId));
   });
 
-  router.post(["/courses", "/users/current/courses"], async (req, res) => {
-    const user = await requireUser(req);
-    const course = await courses.create({
-      ...updateFields(courseDefaults, req.body),
-      name: requireText(req.body?.name, "Course name"),
-    });
-    try {
-      await addEnrollment(user._id, course._id);
-    } catch (error) {
-      await courses.remove(course._id);
-      throw error;
-    }
-    res.status(201).json(course);
-  });
+  router.post("/courses", (req, res) => createCourse(req, res, false));
+  router.post("/users/current/courses", (req, res) => createCourse(req, res, true));
 
   router.get("/courses/:courseId", async ({ params }, res) => {
     res.json(requireFound(await courses.findById(params.courseId), "Course"));
   });
 
-  router.put("/courses/:courseId", async ({ params, body }, res) => {
+  router.put("/courses/:courseId", async (req, res) => {
+    const { params, body } = req;
+    const guest = await isGuestEditor(req);
     const changes = updateFields(courseDefaults, body);
     if (changes.name !== undefined) changes.name = requireText(changes.name, "Course name");
-    res.json(requireFound(await courses.update(params.courseId, changes), "Course"));
+    const course = await courses.update(params.courseId, changes, guest);
+    if (guest && !course) throw new ApiError(401, "Sign in to continue.");
+    res.json(requireFound(course, "Course"));
   });
 
-  router.delete("/courses/:courseId", async ({ params }, res) => {
-    const { courseId } = params;
-    const { deletedCount } = await courses.remove(courseId);
+  router.delete("/courses/:courseId", async (req, res) => {
+    const { courseId } = req.params;
+    const guest = await isGuestEditor(req);
+    const { deletedCount } = await courses.remove(courseId, guest);
+    if (guest && !deletedCount) throw new ApiError(401, "Sign in to continue.");
     await Promise.all([
       enrollments.removeForCourse(courseId),
       modules.removeForCourse(courseId),
@@ -287,22 +318,30 @@ export default function kambazRoutes() {
     res.json(await modules.findForCourse(params.courseId));
   });
 
-  router.post("/courses/:courseId/modules", async ({ params, body }, res) => {
+  router.post("/courses/:courseId/modules", async (req, res) => {
+    const { params, body } = req;
+    const guest = await isGuestEditor(req) || Boolean(await courses.isGuest(params.courseId));
     const module = await modules.create(params.courseId, {
       name: requireText(body?.name, "Module name"),
       description: typeof body?.description === "string" ? body.description : "",
-    });
+    }, guest);
     res.status(201).json(await keepCourseChild(params.courseId, module, modules.remove));
   });
 
-  router.put("/modules/:moduleId", async ({ params, body }, res) => {
+  router.put("/modules/:moduleId", async (req, res) => {
+    const { params, body } = req;
+    const guest = await isGuestEditor(req);
     const changes = updateFields({ name: "", description: "" }, body);
     if (changes.name !== undefined) changes.name = requireText(changes.name, "Module name");
-    res.json(requireFound(await modules.update(params.moduleId, changes), "Module"));
+    const module = await modules.update(params.moduleId, changes, guest);
+    if (guest && !module) throw new ApiError(401, "Sign in to continue.");
+    res.json(requireFound(module, "Module"));
   });
 
-  router.delete("/modules/:moduleId", async ({ params }, res) => {
-    const { deletedCount } = await modules.remove(params.moduleId);
+  router.delete("/modules/:moduleId", async (req, res) => {
+    const guest = await isGuestEditor(req);
+    const { deletedCount } = await modules.remove(req.params.moduleId, guest);
+    if (guest && !deletedCount) throw new ApiError(401, "Sign in to continue.");
     if (!deletedCount) throw new ApiError(404, "Module not found.");
     res.sendStatus(204);
   });
@@ -311,22 +350,30 @@ export default function kambazRoutes() {
     res.json(await assignments.findForCourse(params.courseId));
   });
 
-  router.post("/courses/:courseId/assignments", async ({ params, body }, res) => {
+  router.post("/courses/:courseId/assignments", async (req, res) => {
+    const { params, body } = req;
+    const guest = await isGuestEditor(req) || Boolean(await courses.isGuest(params.courseId));
     const assignment = await assignments.create(params.courseId, {
       ...updateFields(assignmentDefaults, body),
       title: requireText(body?.title, "Assignment title"),
-    });
+    }, guest);
     res.status(201).json(await keepCourseChild(params.courseId, assignment, assignments.remove));
   });
 
-  router.put("/assignments/:assignmentId", async ({ params, body }, res) => {
+  router.put("/assignments/:assignmentId", async (req, res) => {
+    const { params, body } = req;
+    const guest = await isGuestEditor(req);
     const changes = updateFields(assignmentDefaults, body);
     if (changes.title !== undefined) changes.title = requireText(changes.title, "Assignment title");
-    res.json(requireFound(await assignments.update(params.assignmentId, changes), "Assignment"));
+    const assignment = await assignments.update(params.assignmentId, changes, guest);
+    if (guest && !assignment) throw new ApiError(401, "Sign in to continue.");
+    res.json(requireFound(assignment, "Assignment"));
   });
 
-  router.delete("/assignments/:assignmentId", async ({ params }, res) => {
-    const { deletedCount } = await assignments.remove(params.assignmentId);
+  router.delete("/assignments/:assignmentId", async (req, res) => {
+    const guest = await isGuestEditor(req);
+    const { deletedCount } = await assignments.remove(req.params.assignmentId, guest);
+    if (guest && !deletedCount) throw new ApiError(401, "Sign in to continue.");
     if (!deletedCount) throw new ApiError(404, "Assignment not found.");
     res.sendStatus(204);
   });

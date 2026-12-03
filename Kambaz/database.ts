@@ -53,6 +53,8 @@ export function passwordMatches(password: string, passwordHash?: string) {
   return timingSafeEqual(Buffer.from(hash, "hex"), scryptSync(password, salt, 32));
 }
 
-export function publicUser({ passwordHash: _passwordHash, ...user }: User) {
+export function publicUser(
+  { passwordHash: _passwordHash, guestEditable: _guestEditable, ...user }: User & { guestEditable?: boolean },
+) {
   return user;
 }

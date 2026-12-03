@@ -12,7 +12,11 @@ The server imports the fixture data into MongoDB at first startup. The
 seed marker prevents later restarts from restoring edited or deleted records.
 Open [Lab 6](http://localhost:3000/labs/lab6) to check the connection.
 Kambaz uses MongoDB for courses, modules, assignments, users, and enrollments.
-Browser sessions remain in Express memory.
+Browser sessions remain in Express memory. The browser registers regular
+accounts through `/api/users/register`. The course API also supports signed-out
+CRUD for demo records created through its collection endpoints and
+`/api/users/signup`. Existing course data and regular user accounts require
+a session for updates and deletes.
 
 Run `npm run typecheck` and `npm test` to verify the server. The tests use
 a temporary database on the local MongoDB instance. Set
