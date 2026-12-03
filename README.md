@@ -39,11 +39,11 @@ a live MongoDB connection.
 
 ## Pazza final project
 
-Check out `codex/pazza` in this repository and the
-[Next.js client](https://github.com/hjooshim/webdev-client/tree/codex/pazza).
+Check out `hyunjoo-final-project` in this repository and the
+[Next.js client](https://github.com/hjooshim/webdev-client/tree/hyunjoo-final-project).
 Run the local setup above with a separate MongoDB database such as `pazza_demo`.
 Set `PAZZA_DEMO=true` to load the demo accounts and courses listed in the
-[client README](https://github.com/hjooshim/webdev-client/tree/codex/pazza#try-pazza).
+[client README](https://github.com/hjooshim/webdev-client/tree/hyunjoo-final-project#try-pazza).
 The seed runs once per database. Use a dedicated demo database when enabling it.
 
 The API is under `/api/courses/:courseId/pazza`. The board returns the current
@@ -54,7 +54,7 @@ use stable folder IDs, so a rename does not break post associations.
 
 ### Deploy Pazza
 
-Create a Node web service for `codex/pazza` with `npm ci` as the build command
+Create a Node web service for `hyunjoo-final-project` with `npm ci` as the build command
 and `npm start` as the start command. Set the following on the API service.
 
 | Variable | Value |
