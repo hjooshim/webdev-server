@@ -2,7 +2,7 @@
 
 Express and MongoDB serve Pazza under `/api/courses/:courseId/pazza`.
 
-[Client and demo accounts](https://github.com/hjooshim/webdev-client/tree/hyunjoo-final-project#try-pazza) · [Homework 6 setup](https://github.com/hjooshim/webdev-server/tree/ch6#readme)
+[Live API status](https://webdev-server-pazza-hjooshim.onrender.com/lab6/status) · [Client and demo accounts](https://github.com/hjooshim/webdev-client/tree/hyunjoo-final-project#try-pazza) · [Homework 6 setup](https://github.com/hjooshim/webdev-server/tree/ch6#readme)
 
 ## Run locally
 
