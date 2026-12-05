@@ -1,7 +1,7 @@
 import { courseDefaults, hashPassword, userDefaults } from "../Kambaz/database";
 import { CourseModel, EnrollmentModel, UserModel } from "../Kambaz/models";
 import mongoose from "mongoose";
-import { Post } from "./models";
+import { defaultFolders, Post, Settings } from "./models";
 
 const accounts = [
   { _id: "pazza-instructor", username: "pazza.instructor", firstName: "Morgan", lastName: "Reed", role: "FACULTY" },
@@ -38,7 +38,8 @@ export async function seedPazzaDemo() {
     await CourseModel.updateOne({ _id: id }, {
       $setOnInsert: { ...courseDefaults, _id: id, name, number, department: "Computer Science", term: "Fall 2026" },
     }, { upsert: true });
-    for (const person of accounts) {
+    const roster = id === course ? accounts : accounts.filter((person) => person._id !== "pazza-peer");
+    for (const person of roster) {
       await EnrollmentModel.updateOne({ course: id, user: person._id }, {
         $setOnInsert: { _id: `${id}:${person._id}` },
       }, { upsert: true });
@@ -48,6 +49,11 @@ export async function seedPazzaDemo() {
   const [faculty, student, peer] = accounts.map((person) => ({
     id: person._id, name: `${person.firstName} ${person.lastName}`, instructor: person.role === "FACULTY",
   }));
+  const designFolder = { id: "critique", key: "critique", name: "critique" };
+  await Settings.updateOne({ _id: secondCourse }, {
+    $setOnInsert: { folders: [...defaultFolders, designFolder] },
+  }, { upsert: true });
+
   const samples = [
     { id: "api", days: 0, author: peer, type: "question", folderIds: ["hw5", "project"],
       summary: "Where should the API base URL go?",
@@ -61,6 +67,9 @@ export async function seedPazzaDemo() {
     { id: "hours", days: 17, author: faculty, type: "note", folderIds: ["office_hours"],
       summary: "Office hours for project questions",
       preview: "Bring the smallest example that shows where you’re stuck." },
+    { id: "design-critique", days: 0, author: faculty, type: "note", folderIds: [designFolder.id],
+      summary: "Bring a wireframe to critique",
+      preview: "Share a screen you want feedback on and one question for the group." },
   ] as const;
 
   for (const { id, days, preview, ...fields } of samples) {
@@ -72,7 +81,8 @@ export async function seedPazzaDemo() {
     };
     await Post.updateOne({ _id: `pazza-sample-${id}` }, {
       $setOnInsert: {
-        ...fields, course, preview, details: `<p>${preview}</p>`, createdAt: since(days),
+        ...fields, course: id === "design-critique" ? secondCourse : course,
+        preview, details: `<p>${preview}</p>`, createdAt: since(days),
         audience: "class", answers: id === "atlas" ? [answer] : [],
       },
     }, { upsert: true });
